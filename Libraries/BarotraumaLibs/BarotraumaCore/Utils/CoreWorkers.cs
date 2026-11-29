@@ -29,8 +29,10 @@ internal sealed class CoreWorkers : IDisposable
                 try { scheduler.BindCurrentThread(Core); }
                 catch (Exception error) { ready.SetException(error); return; }
                 onComputeWorker = true;
+                // UnsafeStart gives this worker a clean context for jobs submitted with flow suppressed.
+                var workerContext = ExecutionContext.Capture()!;
                 ready.SetResult();
-                foreach (Batch job in jobs.GetConsumingEnumerable()) { job.Execute(); }
+                foreach (Batch job in jobs.GetConsumingEnumerable()) { job.Execute(workerContext); }
             }) { IsBackground = true, Name = $"EP compute (core {Core.Id})" };
             try
             {
@@ -62,12 +64,11 @@ internal sealed class CoreWorkers : IDisposable
         private long next = start;
         private List<Exception>? failures;
 
-        internal void Execute()
+        internal void Execute(ExecutionContext workerContext)
         {
             try
             {
-                if (context == null) { Run(); }
-                else { ExecutionContext.Run(context, static b => ((Batch)b!).Run(), this); }
+                ExecutionContext.Run(context ?? workerContext, static b => ((Batch)b!).Run(), this);
             }
             catch (Exception error)
             {
