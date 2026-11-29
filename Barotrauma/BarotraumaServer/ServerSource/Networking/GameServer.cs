@@ -735,7 +735,7 @@ namespace Barotrauma.Networking
                             try { positionUpdates.Prepare(ConnectedClients); }
                             catch (Exception e)
                             {
-                                // Keep sending pending positions and other network messages if selection fails this tick.
+                                // Packet writing can still use captured targets and finish individual selections.
                                 DebugConsole.ThrowError("Failed to prepare position updates.", e);
                             }
                         }
@@ -2151,7 +2151,8 @@ namespace Barotrauma.Networking
             //characters or items spawned mid-round don't necessarily exist at the client's end yet
             if (!c.NeedsMidRoundSync)
             {
-                positionUpdates.EnqueueFor(c);
+                try { positionUpdates.EnqueueFor(c); }
+                catch (Exception e) { DebugConsole.ThrowError($"Failed to select position updates for {c.Name}.", e); }
             }
 
             IWriteMessage outmsg = new WriteOnlyMessage();
