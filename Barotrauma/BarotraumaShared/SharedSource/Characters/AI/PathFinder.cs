@@ -111,6 +111,7 @@ namespace Barotrauma
         public GetSingleNodePenaltyHandler GetSingleNodePenalty;
 
         private readonly List<PathNode> nodes;
+        private Vector2 searchOrigin;
         private readonly PriorityQueue<int, (float Cost, int ReverseIndex)> openByCost = new();
         private readonly List<int> openByIndex = new();
         private readonly List<PathNode> startNodeCandidates;
@@ -129,6 +130,7 @@ namespace Barotrauma
                     wayPoints.FindAll(w => w.Submarine == null || (w.CurrentHull == null && w.Submarine.SubBody is { Body.BodyType: BodyType.Static }));    
             
             nodes = PathNode.GenerateNodes(filtered, removeOrphans: true);
+            for (int i = 0; i < nodes.Count; i++) { nodes[i].SearchIndex = i; }
             foreach (WayPoint wp in wayPoints)
             {
                 wp.OnLinksChanged += WaypointLinksChanged;
@@ -164,7 +166,9 @@ namespace Barotrauma
                 PathNode matchingNode = nodes.Find(n => n.Waypoint == connectedWaypoint);
                 if (matchingNode == null)
                 {
-                    matchingNode = new PathNode(connectedWaypoint);
+                    // A cost callback can link a waypoint after the current search has already started.
+                    matchingNode = new PathNode(connectedWaypoint) { SearchIndex = nodes.Count };
+                    matchingNode.TempPosition = PositionInSearchFrame(matchingNode);
                     matchingNode.connections.Add(node);
                     nodes.Add(matchingNode);
                     connectedWaypoint.OnLinksChanged += WaypointLinksChanged;
@@ -180,6 +184,9 @@ namespace Barotrauma
         private readonly List<PathNode> sortedNodes;
 
         private readonly HashSet<PathNode> potentialNearbyStartNodes = [];
+
+        private Vector2 PositionInSearchFrame(PathNode node) =>
+            node.Position + ((node.Waypoint.Submarine?.SimPosition ?? Vector2.Zero) - searchOrigin);
 
         /// <param name="startHull">The hull the pathfinding starts from (e.g. the character's current hull). If given, the optimization that immediately chooses a nearby start node only accepts nodes in this hull.</param>
         public SteeringPath FindPath(Vector2 start, Vector2 end, Submarine hostSub = null, string errorMsgStr = null, float minGapSize = 0,
@@ -199,26 +206,11 @@ namespace Barotrauma
             bool IsInsideSubmarine(PathNode node) => node.Waypoint.Submarine != null && (!includeOutsideSubWaypoints || node.Waypoint.CurrentHull != null);
             bool IsInOtherSubmarine(PathNode node) => node.Waypoint.Submarine != hostSub && (!includeOutsideSubWaypoints || node.Waypoint.CurrentHull != null);
 
-            // First calculate the temp positions for all nodes.
+            // Capture all waypoint positions in the search's coordinate frame.
+            searchOrigin = hostSub?.SimPosition ?? Vector2.Zero;
             foreach (PathNode node in nodes)
             {
-                node.TempPosition = node.Position;
-                var wpSub = node.Waypoint.Submarine;
-                if (hostSub != null && wpSub == null)
-                {
-                    // inside and targeting outside
-                    node.TempPosition -= hostSub.SimPosition;
-                }
-                else if (wpSub != null && hostSub != null && wpSub != hostSub)
-                {
-                    // different subs
-                    node.TempPosition -= hostSub.SimPosition - wpSub.SimPosition;
-                }
-                else if (hostSub == null && wpSub != null)
-                {
-                    // Outside and targeting inside 
-                    node.TempPosition += wpSub.SimPosition;
-                }
+                node.TempPosition = node.Waypoint.Submarine == hostSub ? node.Position : PositionInSearchFrame(node);
             }
 
             //sort nodes roughly according to distance
@@ -494,10 +486,8 @@ namespace Barotrauma
                 return path1;
             }
 
-            for (int i = 0; i < nodes.Count; i++)
+            foreach (PathNode node in nodes)
             {
-                PathNode node = nodes[i];
-                node.SearchIndex = i;
                 node.Parent = null;
                 node.state = 0;
                 node.F = 0.0f;
